@@ -1,0 +1,128 @@
+---
+title: "Homework_2"
+format: html
+editor: visual
+---
+
+```{r}
+# Load packages (suppress startup messages for a cleaner HTML)
+suppressPackageStartupMessages({
+  library(readr)
+  library(dplyr)
+  library(tidyr)
+  library(stringr)
+  library(tidytext)
+  library(ggplot2)
+  library(forcats)
+  library(tibble)
+  library(scales)
+})
+
+```
+
+```{r}
+# ---- Set file paths (relative to the project directory) ----
+# The text files are stored in the 'texts/' folder
+file_a <- "texts/A07594__Circle_of_Commerce.txt"
+file_b <- "texts/B14801__Free_Trade.txt"
+
+# ---- Read the raw text files into R ----
+text_a <- readr::read_file(file_a)
+text_b <- readr::read_file(file_b)
+
+# ---- Combine texts into a tibble (one row per document) ----
+# This structure is required for tidytext workflows
+texts <- tibble::tibble(
+  doc_title = c("Text A", "Text B"),
+  text      = c(text_a, text_b)
+)
+
+# Display the tibble
+texts
+
+```
+
+```{r}
+# ---- Step 1: Tokenize and clean the text (one word per row) ----
+
+tidy_tokens <- texts %>%
+  unnest_tokens(word, text) %>%     # tokenize + lowercase
+  anti_join(stop_words, by = "word") # remove stopwords
+
+# Check the result
+tidy_tokens
+
+
+```
+
+```{r}
+# ---- Step 2 & 3: Raw-count sentiment analysis ----
+
+sentiment_raw <- tidy_tokens %>%
+  inner_join(get_sentiments("bing"), by = "word") %>%
+  count(doc_title, sentiment) %>%
+  pivot_wider(
+    names_from = sentiment,
+    values_from = n,
+    values_fill = 0
+  ) %>%
+  mutate(
+    net_sentiment = positive - negative
+  )
+
+# Check the result
+sentiment_raw
+
+
+```
+
+```{r}
+# ---- Step 4: Compute TF-IDF for words in each document ----
+
+tfidf_table <- tidy_tokens %>%
+  count(doc_title, word, sort = TRUE) %>%   # term frequency (counts)
+  bind_tf_idf(term = word, document = doc_title, n = n)
+
+# Check the result (top weighted terms)
+tfidf_table %>% 
+  arrange(desc(tf_idf)) %>% 
+  head(20)
+
+
+```
+
+```{r}
+# ---- Step 5 & 6: TF-IDF–weighted sentiment analysis ----
+
+sentiment_tfidf <- tfidf_table %>%
+  inner_join(get_sentiments("bing"), by = "word") %>%
+  group_by(doc_title) %>%
+  summarise(
+    tfidf_positive = sum(tf_idf[sentiment == "positive"], na.rm = TRUE),
+    tfidf_negative = sum(tf_idf[sentiment == "negative"], na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    tfidf_positive = tidyr::replace_na(tfidf_positive, 0),
+    tfidf_negative = tidyr::replace_na(tfidf_negative, 0),
+    net_sentiment_tfidf = tfidf_positive - tfidf_negative
+  )
+
+# Check the result
+sentiment_tfidf
+
+```
+
+```{r}
+# ---- Step 7: Compare raw vs TF-IDF sentiment & export ----
+
+final_sentiment_comparison <- sentiment_raw %>%
+  left_join(sentiment_tfidf, by = "doc_title")
+
+# Check final table
+final_sentiment_comparison
+
+# Export as CSV for Canvas submission
+write_csv(final_sentiment_comparison, "sentiment_comparison_hw2.csv")
+
+```
